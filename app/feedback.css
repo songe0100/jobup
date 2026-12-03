@@ -35,6 +35,7 @@
 .question-meta span:nth-child(2) { display: none; }
 .question-panel h1 { display: none; }
 .feedback-actions .secondary { padding: 8px 13px; font-size: 13px; }
+.feedback:has(.hint-box) .feedback-actions .secondary:first-child { display: none; }
 .wrong-banner { font-size: 15px; }
 .wrong-item .tag { font-size: 12px; }
 .wrong-item b { font-size: 16px; }

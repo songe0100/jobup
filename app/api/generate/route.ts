@@ -1,12 +1,33 @@
 import { NextResponse } from "next/server";
 
+type GeneratedQuestion = { type: string; level: string; title: string; body: string; choices: string[]; answer: string; explanation: string; process: string[]; concept: string };
+
+function cleanJson(text: string) {
+  return text.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/, "").trim();
+}
+
+function isQuestion(value: unknown): value is GeneratedQuestion {
+  if (!value || typeof value !== "object") return false;
+  const question = value as Partial<GeneratedQuestion>;
+  return typeof question.type === "string" && typeof question.level === "string" && typeof question.title === "string" && typeof question.body === "string" && Array.isArray(question.choices) && question.choices.length >= 2 && typeof question.answer === "string" && question.choices.includes(question.answer) && typeof question.explanation === "string" && Array.isArray(question.process) && question.process.length > 0 && typeof question.concept === "string";
+}
+
 // Gemini 호출은 이 서버 라우트에서만 수행합니다. 클라이언트에는 GEMINI_API_KEY를 전달하지 않습니다.
 export async function POST(request: Request) {
-  const body = await request.json();
+  const body = await request.json() as { prompt?: string; fallback?: GeneratedQuestion };
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return NextResponse.json({ demo: true, message: "데모 모드에서는 내장 문제와 모의 피드백을 사용합니다." });
+  if (!apiKey) return NextResponse.json({ demo: true, question: body.fallback, message: "데모 모드에서는 내장 유사 문항을 사용합니다." });
+  if (!body.prompt) return NextResponse.json({ error: "생성 요청 내용이 없습니다." }, { status: 400 });
   const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contents: [{ parts: [{ text: body.prompt }] }] }) });
-  if (!response.ok) return NextResponse.json({ error: "Gemini 요청에 실패했습니다." }, { status: 502 });
-  return NextResponse.json(await response.json());
+  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contents: [{ parts: [{ text: body.prompt }] }], generationConfig: { temperature: 0.8, responseMimeType: "application/json" } }) });
+  if (!response.ok) return NextResponse.json({ error: "Gemini 요청에 실패했습니다.", question: body.fallback }, { status: 502 });
+  const result = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) return NextResponse.json({ error: "생성된 문항이 없습니다.", question: body.fallback }, { status: 502 });
+  try {
+    const question = JSON.parse(cleanJson(text));
+    return isQuestion(question) ? NextResponse.json({ demo: false, question }) : NextResponse.json({ error: "문항 형식이 올바르지 않습니다.", question: body.fallback }, { status: 502 });
+  } catch {
+    return NextResponse.json({ error: "생성 결과를 문항으로 변환하지 못했습니다.", question: body.fallback }, { status: 502 });
+  }
 }
