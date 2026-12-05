@@ -13,6 +13,7 @@ type RecentActivity = { areaId: string; label: string; type: string; level: stri
 type HistoryRecord = { id: string; areaId: string; label: string; title: string; type: string; level: string; correct: boolean; duration: number; timestamp: string; dateKey: string };
 type DiagnosisResult = { id: string; areaId: string; areaLabel: string; question: string; submittedAnswer: string; correctAnswer: string; explanation: string; process: string[]; concept: string; correct: boolean; duration: number };
 type AiFeedback = { errorCause: string; guidingQuestion: string; hint: string; reflection: string };
+type QuestionVerification = { valid: boolean; reason: string };
 
 const areas: Area[] = [
   { id: "problem", label: "문제해결 영역", short: "문제해결", color: "purple", icon: "⌁", desc: "문제해결능력 · 디지털능력", stat: "평가 대상" },
@@ -65,6 +66,7 @@ export default function Home() {
   const [aiFeedback, setAiFeedback] = useState<AiFeedback | null>(null);
   const [aiFeedbackQuestionId, setAiFeedbackQuestionId] = useState<string | null>(null);
   const [diagnosisLevel, setDiagnosisLevel] = useState<"초급" | "중급" | "고급" | null>(null);
+  const [diagnosisWeakConcepts, setDiagnosisWeakConcepts] = useState<string[]>([]);
   const [feedbackStage, setFeedbackStage] = useState<"result_only" | "hint_1" | "hint_2" | "retry" | "revealed">("result_only");
   const [hintCount, setHintCount] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
@@ -107,14 +109,48 @@ export default function Home() {
   const progress = useMemo(() => submitted ? 50 : 25, [submitted]);
 
   function prepareQuestion(nextQuestion: Question, nextArea = nextQuestion.area) { setQuestion(nextQuestion); setAreaId(nextArea); setAnswer(""); setSubmitted(false); setSaved(false); setAiFeedback(null); setAiFeedbackQuestionId(null); setFeedbackStage("result_only"); setHintCount(0); setRetryCount(0); setLastAttemptId(null); setStartedAt(Date.now()); setElapsedSeconds(0); }
-  function chooseArea(id: string) { const areaPool = allQuestions.filter((q) => q.area === id); const levelPool = id === "problem" && diagnosisLevel ? areaPool.filter((q) => q.level === diagnosisLevel) : areaPool; const order = shuffle(levelPool.length ? levelPool : areaPool); const match = order[0] ?? fallbackQuestion; setDiagnosisMode(false); setPracticeQueue(order); setPracticeQueueIndex(0); prepareQuestion(match, id); setSessionSolved(0); setView("practice"); }
-  function startDiagnosis(_id: string) { const problemQuestions = allQuestions.filter((q) => q.area === "problem"); const selected = shuffle(problemQuestions).slice(0, 5); const first = selected[0] ?? fallbackQuestion; setDiagnosisMode(true); setDiagnosisLevel(null); setDiagnosisQuestions(selected); setDiagnosisIndex(0); setDiagnosisResults([]); setSessionSolved(0); prepareQuestion(first, "problem"); setView("practice"); }
+  function chooseArea(id: string) { const areaPool = allQuestions.filter((q) => q.area === id); const levelPool = id === "problem" && diagnosisLevel ? areaPool.filter((q) => q.level === diagnosisLevel) : areaPool; const weakPool = id === "problem" && diagnosisWeakConcepts.length ? levelPool.filter((q) => diagnosisWeakConcepts.some((concept) => q.concept === concept || q.type === concept || q.concept.includes(concept) || concept.includes(q.concept))) : []; const order = shuffle(weakPool.length ? weakPool : levelPool.length ? levelPool : areaPool); const match = order[0] ?? fallbackQuestion; setDiagnosisMode(false); setPracticeQueue(order); setPracticeQueueIndex(0); prepareQuestion(match, id); setSessionSolved(0); setView("practice"); }
+  function startDiagnosis(_id: string) { const problemQuestions = allQuestions.filter((q) => q.area === "problem"); const selected = shuffle(problemQuestions).slice(0, 5); const first = selected[0] ?? fallbackQuestion; setDiagnosisMode(true); setDiagnosisLevel(null); setDiagnosisWeakConcepts([]); setDiagnosisQuestions(selected); setDiagnosisIndex(0); setDiagnosisResults([]); setSessionSolved(0); prepareQuestion(first, "problem"); setView("practice"); }
   function retryQuestion(id: string) { const match = allQuestions.find((q) => q.id === id); if (!match) return; setDiagnosisMode(false); prepareQuestion(match, match.area); setSaved(savedQuestionIds.includes(match.id)); setView("practice"); }
   function submit() { if (!answer || submitted) return; const nextFeedbackStage = correct ? "revealed" : retryCount === 0 ? "hint_1" : retryCount === 1 ? "hint_2" : "revealed"; const nextHintCount = correct ? 0 : Math.min(2, retryCount + 1); setSubmitted(true); setFeedbackStage(nextFeedbackStage); setHintCount(nextHintCount); setAttempts((v) => v + 1); setSessionSolved((v) => v + 1); const now = new Date(); const duration = Math.max(1, Math.floor((Date.now() - startedAt) / 1000)); const record: HistoryRecord = { id: `${question.id}-${now.getTime()}`, areaId, label: area.label, title: question.title, type: question.type, level: question.level, correct, duration, timestamp: "방금 전", dateKey: now.toISOString().slice(0, 10) }; const nextRecords = [record, ...historyRecords].slice(0, 100); setHistoryRecords(nextRecords); localStorage.setItem("job-cert-history", JSON.stringify(nextRecords)); const nextAttempt = { id: record.id, userId: "local-demo-user", questionId: question.id, areaId, attemptKind: (diagnosisMode ? "diagnostic" : similarQuestion && question.id === similarQuestion.id ? "supplemental" : "practice") as "diagnostic" | "supplemental" | "practice", questionTitle: question.title, questionType: question.type, difficulty: question.level, concept: question.concept, submittedAnswer: answer, correctAnswer: question.answer, isCorrect: correct, durationSeconds: duration, feedbackStage: nextFeedbackStage as "result_only" | "hint_1" | "hint_2" | "retry" | "revealed", hintCount: nextHintCount, retryCount, submittedAt: now.toISOString() }; const nextLearningState = appendAttempt(learningState, nextAttempt); setLearningState(nextLearningState); setLastAttemptId(record.id); const nextRecent = { areaId, label: area.label, type: question.type, level: question.level, score: correct ? "정답" : "오답", count: attempts + 1, timestamp: "방금 전" }; setRecentActivity(nextRecent); localStorage.setItem("job-cert-recent", JSON.stringify(nextRecent)); }
   function revealNextHint() { if (!lastAttemptId) return; const nextStage = feedbackStage === "result_only" ? "hint_1" : feedbackStage === "hint_1" ? "hint_2" : "revealed"; const nextHints = Math.min(2, hintCount + 1); setFeedbackStage(nextStage); setHintCount(nextHints); setLearningState((state) => updateAttempt(state, lastAttemptId, { feedbackStage: nextStage, hintCount: nextHints })); }
   function retryAfterFeedback() { setFeedbackStage("retry"); setRetryCount((value) => value + 1); setSessionSolved((value) => Math.max(0, value - 1)); setAnswer(""); setSubmitted(false); }
-  function next() { if (diagnosisMode) { const nextResults = [...diagnosisResults, { id: question.id, areaId, areaLabel: area.label, question: question.title, submittedAnswer: answer, correctAnswer: question.answer, explanation: question.explanation, process: question.process, concept: question.concept, correct, duration: elapsedSeconds }]; if (diagnosisIndex + 1 < diagnosisQuestions.length) { const nextIndex = diagnosisIndex + 1; setDiagnosisResults(nextResults); setDiagnosisIndex(nextIndex); prepareQuestion(diagnosisQuestions[nextIndex], diagnosisQuestions[nextIndex].area); return; } const wrongCount = nextResults.filter((result) => !result.correct).length; setDiagnosisLevel(wrongCount >= 4 ? "초급" : wrongCount >= 2 ? "중급" : "고급"); setDiagnosisResults(nextResults); setDiagnosisMode(false); setView("diagnosis-result"); return; } const areaQuestions = allQuestions.filter((q) => q.area === areaId); let order = practiceQueue.filter((q) => q.area === areaId); let nextIndex = practiceQueueIndex + 1; if (!order.length || nextIndex >= order.length) { order = shuffle(areaQuestions); nextIndex = 0; if (order.length > 1 && order[0].id === question.id) [order[0], order[1]] = [order[1], order[0]]; } setPracticeQueue(order); setPracticeQueueIndex(nextIndex); prepareQuestion(order[nextIndex] ?? fallbackQuestion, areaId); }
-  async function openSupplement() { const profile = getSupplementProfile(historyRecords, areaId); const fallback = { ...createSimilarQuestion(question), id: `${question.id}-similar-${Date.now()}`, level: profile.level }; setSimilarQuestion(fallback); setView("supplement"); try { const response = await fetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: `다음 원문 문항을 그대로 복사하지 말고, 같은 문제 유형(${question.type})과 난이도(${profile.level})를 유지한 새로운 객관식 유사 문항 1개를 만들어 주세요. 원문과 다른 업무 상황, 다른 숫자나 조건, 다른 선택지를 사용하세요. 정답은 선택지 중 하나와 정확히 같아야 하며, 정답 해설과 3단계 풀이 과정을 포함하세요. 반드시 JSON만 출력하세요. 형식: {"type":"문제 유형","level":"난이도","title":"짧은 제목","body":"문제 내용","choices":["선택지1","선택지2","선택지3","선택지4"],"answer":"정답 선택지 전체 문장","explanation":"쉬운 정답 해설","process":["풀이 1","풀이 2","풀이 3"],"concept":"학습 개념"}. 원문 문항: ${question.body} 선택지: ${question.choices?.join(" / ") || "없음"} 정답: ${question.answer}`, fallback }) }); const data = await response.json() as { question?: Question }; if (data.question?.title && data.question.title !== question.title && data.question.body !== question.body && data.question.answer && data.question.choices?.length) setSimilarQuestion({ ...data.question, id: `generated-${question.id}-${Date.now()}`, area: question.area, level: profile.level }); } catch { /* 데모 유사 문항을 유지합니다. */ } }
+  function next() { if (diagnosisMode) { const nextResults = [...diagnosisResults, { id: question.id, areaId, areaLabel: area.label, question: question.title, submittedAnswer: answer, correctAnswer: question.answer, explanation: question.explanation, process: question.process, concept: question.concept, correct, duration: elapsedSeconds }]; if (diagnosisIndex + 1 < diagnosisQuestions.length) { const nextIndex = diagnosisIndex + 1; setDiagnosisResults(nextResults); setDiagnosisIndex(nextIndex); prepareQuestion(diagnosisQuestions[nextIndex], diagnosisQuestions[nextIndex].area); return; } const wrongCount = nextResults.filter((result) => !result.correct).length; const weakConcepts = [...new Set(nextResults.filter((result) => !result.correct).map((result) => result.concept))]; setDiagnosisLevel(wrongCount >= 4 ? "초급" : wrongCount >= 2 ? "중급" : "고급"); setDiagnosisWeakConcepts(weakConcepts); setDiagnosisResults(nextResults); setDiagnosisMode(false); setView("diagnosis-result"); return; } const areaQuestions = allQuestions.filter((q) => q.area === areaId); let order = practiceQueue.filter((q) => q.area === areaId); let nextIndex = practiceQueueIndex + 1; if (!order.length || nextIndex >= order.length) { order = shuffle(areaQuestions); nextIndex = 0; if (order.length > 1 && order[0].id === question.id) [order[0], order[1]] = [order[1], order[0]]; } setPracticeQueue(order); setPracticeQueueIndex(nextIndex); prepareQuestion(order[nextIndex] ?? fallbackQuestion, areaId); }
+  async function openSupplement() {
+    const profile = getSupplementProfile(historyRecords, areaId);
+    const fallback = { ...createSimilarQuestion(question), id: `${question.id}-similar-${Date.now()}`, level: profile.level };
+    setSimilarQuestion(fallback);
+    setView("supplement");
+    try {
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: `다음 원문 문항을 그대로 복사하지 말고, 같은 문제 유형(${question.type})과 난이도(${profile.level})를 유지한 새로운 객관식 유사 문항 1개를 만들어 주세요. 원문과 다른 업무 상황, 다른 숫자나 조건, 다른 선택지를 사용하세요. 정답은 선택지 중 하나와 정확히 같아야 하며, 정답 해설과 3단계 풀이 과정을 포함하세요. 반드시 JSON만 출력하세요. 형식: {"type":"문제 유형","level":"난이도","title":"짧은 제목","body":"문제 내용","choices":["선택지1","선택지2","선택지3","선택지4"],"answer":"정답 선택지 전체 문장","explanation":"쉬운 정답 해설","process":["풀이 1","풀이 2","풀이 3"],"concept":"학습 개념"}. 원문 문항: ${question.body} 선택지: ${question.choices?.join(" / ") || "없음"} 정답: ${question.answer}`,
+          fallback,
+        }),
+      });
+      const data = await response.json() as { question?: Question };
+      const generated = data.question;
+      if (!generated?.title || generated.title === question.title || generated.body === question.body || !generated.answer || !generated.choices?.length) return;
+
+      const verificationFallback: QuestionVerification = { valid: true, reason: "내장 문항의 정답과 해설을 사용합니다." };
+      const verificationResponse = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "verify",
+          prompt: `다음 새 문항의 정답과 해설이 문제 내용 및 선택지에 맞는지 검토하세요. 정답 선택지가 질문에 논리적으로 맞고 해설이 정답을 설명하면 valid를 true로, 그렇지 않으면 false로 판단하세요. 확신이 없으면 false로 판단하세요. 반드시 JSON만 출력하세요. 형식: {"valid":true,"reason":"판단 근거"}. 문제: ${generated.body} 선택지: ${generated.choices.join(" / ")} 제시된 정답: ${generated.answer} 해설: ${generated.explanation}`,
+          fallback: verificationFallback,
+        }),
+      });
+      const verificationData = await verificationResponse.json() as { verification?: QuestionVerification };
+      if (verificationData.verification?.valid !== true) return;
+      setSimilarQuestion({ ...generated, id: `generated-${question.id}-${Date.now()}`, area: question.area, level: profile.level });
+    } catch {
+      /* 생성 또는 검증에 실패하면 내장 fallback 문항을 유지합니다. */
+    }
+  }
   async function requestAiFeedback(source: Question, submittedAnswer: string, isCorrect: boolean, currentRetryCount: number) {
     const fallback: AiFeedback = {
       errorCause: isCorrect ? "문제의 조건과 선택지를 잘 연결했어요." : "문제의 핵심 조건과 선택지를 다시 비교할 필요가 있어요.",
@@ -123,6 +159,7 @@ export default function Home() {
       reflection: isCorrect ? "다른 업무 상황에서도 같은 판단 기준을 적용해 보세요." : "정답을 고르기 전에 핵심 조건을 먼저 표시해 보세요.",
     };
     setAiFeedbackQuestionId(source.id);
+    setQuestion((current) => current.id === source.id ? { ...current, process: ["AI 힌트를 준비하고 있어요.", ...current.process.slice(1)] } : current);
     try {
       const response = await fetch("/api/generate", {
         method: "POST",
