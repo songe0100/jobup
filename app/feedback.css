@@ -37,7 +37,7 @@
 .feedback-actions .secondary { padding: 8px 13px; font-size: 13px; }
 .feedback:has(.hint-box) .feedback-actions .secondary:first-child { display: none; }
 .wrong-banner { font-size: 15px; }
-.wrong-item .tag { font-size: 12px; }
+.wrong-item .tag { font-size: 12px; padding-left: 0; padding-right: 0; }
 .wrong-item b { font-size: 16px; }
 .wrong-item small { font-size: 13px; }
 .wrong-item .secondary { font-size: 13px; padding: 10px 14px; }
